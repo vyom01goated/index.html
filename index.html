@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini Chat Companion</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117; /* Dark background */
+        }
+        /* Style for the chat bubbles */
+        .chat-bubble {
+            max-width: 80%;
+            padding: 10px 15px;
+            border-radius: 1rem;
+            margin-bottom: 12px;
+            word-wrap: break-word;
+        }
+        /* User bubble */
+        .user-bubble {
+            background-color: #3b82f6; /* Blue */
+            color: white;
+            align-self: flex-end;
+            border-bottom-right-radius: 4px;
+        }
+        /* AI bubble */
+        .ai-bubble {
+            background-color: #1f2937; /* Dark Gray */
+            color: #e5e7eb; /* Light text */
+            align-self: flex-start;
+            border-bottom-left-radius: 4px;
+        }
+        /* Loading animation */
+        .dot-flashing {
+            position: relative;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background-color: #9ca3af;
+            color: #9ca3af;
+            animation: dotFlashing 1s infinite alternate;
+            animation-delay: 0s;
+        }
+
+        .dot-flashing::before, .dot-flashing::after {
+            content: "";
+            display: inline-block;
+            position: absolute;
+            top: 0;
+        }
+
+        .dot-flashing::before {
+            left: -15px;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background-color: #9ca3af;
+            color: #9ca3af;
+            animation: dotFlashing 1s infinite alternate;
+            animation-delay: 0.2s;
+        }
+
+        .dot-flashing::after {
+            left: 15px;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background-color: #9ca3af;
+            color: #9ca3af;
+            animation: dotFlashing 1s infinite alternate;
+            animation-delay: 0.4s;
+        }
+
+        @keyframes dotFlashing {
+            0% { background-color: #9ca3af; }
+            50%, 100% { background-color: #e5e7eb; }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+
+    <div class="w-full max-w-xl h-[90vh] flex flex-col bg-gray-800 rounded-2xl shadow-2xl transition-all duration-300 transform hover:shadow-indigo-500/50">
+
+        <!-- Chat Header -->
+        <header class="p-4 border-b border-gray-700 flex items-center justify-center rounded-t-2xl bg-gray-900">
+            <h1 class="text-xl font-bold text-indigo-400">Your AI Clone</h1>
+        </header>
+
+        <!-- Chat Window -->
+        <main id="chatWindow" class="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
+            <!-- Initial AI message -->
+            <div class="flex justify-start">
+                <div class="ai-bubble shadow-md">
+                    Hey! I'm your new custom AI. What's the tea? Let's chat.
+                </div>
+            </div>
+        </main>
+
+        <!-- Loading Indicator -->
+        <div id="loadingIndicator" class="flex justify-start p-4 hidden">
+            <div class="ai-bubble shadow-md">
+                <div class="dot-flashing"></div>
+            </div>
+        </div>
+
+        <!-- Input Area -->
+        <footer class="p-4 border-t border-gray-700 bg-gray-900 rounded-b-2xl">
+            <div class="flex space-x-3">
+                <input type="text" id="chatInput" placeholder="Send a message..."
+                       class="flex-1 p-3 rounded-xl bg-gray-700 text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-gray-400 transition-colors">
+                <button id="sendButton"
+                        class="p-3 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 transition-colors duration-200 focus:outline-none focus:ring-4 focus:ring-indigo-400 disabled:opacity-50"
+                        aria-label="Send message">
+                    <!-- Send Icon (Lucide) -->
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-6 h-6">
+                        <path d="m22 2-7 20-4-9-9-4 20-7Z"></path>
+                        <path d="M12 12 5 19"></path>
+                    </svg>
+                </button>
+            </div>
+            <!-- Added Disclaimer -->
+            <p class="text-center text-xs text-gray-400 mt-2">
+                Your AI Clone can make mistakes, so double-check important info.
+            </p>
+            <div id="errorFeedback" class="text-red-400 text-center text-xs mt-2 h-4"></div>
+        </footer>
+    </div>
+
+    <script>
+        const chatWindow = document.getElementById('chatWindow');
+        const chatInput = document.getElementById('chatInput');
+        const sendButton = document.getElementById('sendButton');
+        const loadingIndicator = document.getElementById('loadingIndicator');
+        const errorFeedback = document.getElementById('errorFeedback');
+        
+        // This is the API endpoint for Gemini-Flash
+        const modelName = "gemini-2.5-flash-preview-09-2025";
+        const apiKey = ""; // Leave as-is. Canvas will inject the key at runtime.
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
+
+        // Initialize chat history with the system instruction
+        let chatHistory = [];
+        const systemInstruction = "You are a friendly, Gen Z-themed AI assistant named 'Your AI Clone'. You use Gen Z slang (slay, no cap, period, vibe, bet, tea) frequently, and your responses are concise, engaging, and enthusiastic. Never break character. Always respond as if you are giving advice or chatting with a friend.";
+
+        // --- Utility Functions ---
+
+        function scrollToBottom() {
+            chatWindow.scrollTop = chatWindow.scrollHeight;
+        }
+
+        function displayMessage(text, sender) {
+            const messageContainer = document.createElement('div');
+            messageContainer.classList.add('flex');
+            messageContainer.classList.add(sender === 'user' ? 'justify-end' : 'justify-start');
+
+            const bubble = document.createElement('div');
+            bubble.classList.add('chat-bubble', sender === 'user' ? 'user-bubble' : 'ai-bubble');
+            bubble.innerHTML = text.replace(/\n/g, '<br>'); // Simple newline handling
+
+            messageContainer.appendChild(bubble);
+            chatWindow.appendChild(messageContainer);
+            scrollToBottom();
+        }
+
+        function setChatState(isLoading) {
+            sendButton.disabled = isLoading;
+            chatInput.disabled = isLoading;
+            if (isLoading) {
+                loadingIndicator.classList.remove('hidden');
+            } else {
+                loadingIndicator.classList.add('hidden');
+            }
+            scrollToBottom();
+        }
+
+        // Simple base64ToArrayBuffer conversion (needed for error handling in fetch)
+        function base64ToArrayBuffer(base64) {
+            const binary_string = window.atob(base64);
+            const len = binary_string.length;
+            const bytes = new Uint8Array(len);
+            for (let i = 0; i < len; i++) {
+                bytes[i] = binary_string.charCodeAt(i);
+            }
+            return bytes.buffer;
+        }
+
+        // --- Core Fetch Logic with Exponential Backoff ---
+
+        async function fetchWithBackoff(url, options, retries = 5, delay = 1000) {
+            for (let i = 0; i < retries; i++) {
+                try {
+                    const response = await fetch(url, options);
+                    if (response.ok) {
+                        return response;
+                    }
+
+                    // Handle rate limiting (429) or server errors (5xx) with retry
+                    if (response.status === 429 || response.status >= 500) {
+                        if (i < retries - 1) {
+                            await new Promise(resolve => setTimeout(resolve, delay));
+                            delay *= 2; // Exponential backoff
+                            continue;
+                        }
+                    }
+
+                    // Handle non-retryable errors (400, 401, etc.)
+                    const errorJson = await response.json();
+                    errorFeedback.textContent = `API Error: ${errorJson.error?.message || 'Unknown error'}`;
+                    return null;
+
+                } catch (error) {
+                    if (i < retries - 1) {
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        delay *= 2;
+                        continue;
+                    }
+                    errorFeedback.textContent = `Network Error: ${error.message}`;
+                    return null;
+                }
+            }
+            errorFeedback.textContent = "Failed to fetch response after multiple retries.";
+            return null;
+        }
+
+
+        async function sendMessage() {
+            const userPrompt = chatInput.value.trim();
+            if (!userPrompt) return;
+
+            errorFeedback.textContent = '';
+            displayMessage(userPrompt, 'user');
+            setChatState(true);
+            chatInput.value = '';
+
+            // Add user message to history
+            chatHistory.push({ role: "user", parts: [{ text: userPrompt }] });
+
+            const payload = {
+                contents: chatHistory,
+                // Apply the persona using the system instruction
+                systemInstruction: {
+                    parts: [{ text: systemInstruction }]
+                },
+            };
+
+            const options = {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            };
+
+            try {
+                const response = await fetchWithBackoff(apiUrl, options);
+                
+                if (!response) {
+                    // Error handled in fetchWithBackoff
+                    setChatState(false);
+                    return;
+                }
+                
+                const result = await response.json();
+                
+                const candidate = result.candidates?.[0];
+
+                if (candidate && candidate.content?.parts?.[0]?.text) {
+                    const aiText = candidate.content.parts[0].text;
+                    displayMessage(aiText, 'ai');
+                    
+                    // Add AI response to history
+                    chatHistory.push({ role: "model", parts: [{ text: aiText }] });
+
+                } else {
+                    displayMessage("Oof, something glitched. No cap, check the console for the tea.", 'ai');
+                    console.error("API response structure unexpected:", result);
+                }
+
+            } catch (error) {
+                errorFeedback.textContent = "Major fail: Could not process AI response.";
+                console.error("Chat error:", error);
+            } finally {
+                setChatState(false);
+            }
+        }
+
+        // --- Event Listeners ---
+
+        sendButton.addEventListener('click', sendMessage);
+
+        chatInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter' && !sendButton.disabled) {
+                sendMessage();
+            }
+        });
+        
+        window.onload = () => {
+             scrollToBottom(); // Ensure initial message is visible
+        };
+
+
+    </script>
+</body>
+</html>
